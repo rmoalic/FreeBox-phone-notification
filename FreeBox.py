@@ -1,5 +1,7 @@
 from __future__ import annotations
 import requests
+from requests.adapters import HTTPAdapter
+import ssl
 import tempfile
 import re
 import os
@@ -15,8 +17,7 @@ API_PROTOCOL = "https"
 API_HOST = "mafreebox.freebox.fr"  # gl4kx4wl.fbxos.fr:47865
 API_ENDPOINT = f"{API_PROTOCOL}://{API_HOST}/api"
 CA_FILE = "freebox_ca.pem"
-global_session = requests.Session()
-global_session.verify = CA_FILE
+REQUEST_TIMEOUT = (3.05, 10)
 
 
 class FreeBoxNoAuthorizationException(Exception):
@@ -26,6 +27,17 @@ class FreeBoxNoAuthorizationException(Exception):
 class FreeBoxMultipleInstancesException(Exception):
     pass
 
+
+class FreeboxHTTPSAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        ctx = ssl.create_default_context(cafile=CA_FILE)
+        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        kwargs["ssl_context"] = ctx
+        super().init_poolmanager(*args, **kwargs)
+
+global_session = requests.Session()
+global_session.mount("https://", FreeboxHTTPSAdapter())
+global_session.timeout = REQUEST_TIMEOUT
 
 @dataclass(frozen=True)
 class FreeBox_app_info:
@@ -54,8 +66,9 @@ class FreeBox:
         except FileNotFoundError:
             pass
         self.session = requests.Session()
-        self.session.verify = CA_FILE
+        self.session.mount("https://", FreeboxHTTPSAdapter())
         self.session.hooks['response'].append(self._refresh_token)
+        self.session.timeout = REQUEST_TIMEOUT
 
     def __del__(self):
         if self.app_info in FreeBox.instances_info:
@@ -65,9 +78,11 @@ class FreeBox:
     def is_ready():
         endpoint = f"{API_PROTOCOL}://{API_HOST}/api_version"
         try:
-            global_session.get(endpoint)
+            resp = global_session.get(endpoint)
+            resp.raise_for_status()
             return True
-        except Exception:
+        except requests.RequestException as e:
+            print(f"Freebox API readiness check failed: {e}")
             return False
 
     @staticmethod
