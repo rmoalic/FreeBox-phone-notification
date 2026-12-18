@@ -1,6 +1,9 @@
 import apprise
+import logging
 from CallInfo import CallInfoService, CallInfoProviderDummy
 import datetime
+
+logger = logging.getLogger(__name__)
 
 
 class NoNotificationServiceException(Exception):
@@ -24,8 +27,8 @@ class Notification:
             return f"{call['name']} ({call['number']})"
         try:
             call_info = self.cip.reverse_search(call['number'])
-        except Exception as e:
-            print(f"Call info exception: {e}")
+        except Exception:
+            logger.exception("Call information lookup failed")
             call_info = None
         if call_info is None:
             return f"{call['number']}"
@@ -46,18 +49,22 @@ class Notification:
         return f"+({vm['country_code']}) {vm['phone_number']}\ndurée: {duration}\ndate: {date}"
 
     def new_call_notify(self, call: dict):
-        print(f"new call received: {call}")
-        self.apobj.notify(title="Nouvel appel sur la ligne fixe",
-                          body=self.format_notification_body_call(call))
+        logger.info("Sending notification for a new call")
+        sent = self.apobj.notify(title="Nouvel appel sur la ligne fixe",
+                                 body=self.format_notification_body_call(call))
+        if not sent:
+            logger.error("Apprise could not deliver the call notification")
 
     def new_voicemail_notify(self, vm: dict):
-        print(f"new voicemail received: {vm}")
-        self.apobj.notify(title="Nouveau message sur le répondeur de la ligne fixe",
-                          body=self.format_notification_body_vm(vm),
-                          attach=vm["path"])
+        logger.info("Sending notification for a new voicemail")
+        sent = self.apobj.notify(title="Nouveau message sur le répondeur de la ligne fixe",
+                                 body=self.format_notification_body_vm(vm),
+                                 attach=vm["path"])
+        if not sent:
+            logger.error("Apprise could not deliver the voicemail notification")
 
     def _test_notify(self):
         import logging
         with apprise.LogCapture(level=logging.TRACE) as captured:
             self.apobj.notify(title="notification de test", body="test 123")
-            print(captured.getvalue())
+            logger.debug("%s", captured.getvalue())

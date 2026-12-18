@@ -1,8 +1,9 @@
 from FreeBox import FreeBox
 import asyncio
-import enum
 import abc
+import logging
 
+logger = logging.getLogger(__name__)
 
 class AbstractWatcher(abc.ABC):
 
@@ -15,8 +16,19 @@ class AbstractWatcher(abc.ABC):
     def register(self, fun):
         if self.running_poll_task is None:
             self.running_poll_task = self.loop.create_task(self._poll())
+            self.running_poll_task.add_done_callback(self._poll_task_done)
         self.watchers.add(fun)
 
+    def _poll_task_done(self, task):
+        if task.cancelled():
+            return
+        exception = task.exception()
+        if exception is not None:
+            logger.error(
+                "%s polling task stopped unexpectedly",
+                type(self).__name__,
+                exc_info=(type(exception), exception, exception.__traceback__),
+            )
 
     def unregister(self, fun):
         self.watchers.remove(fun)
@@ -26,7 +38,10 @@ class AbstractWatcher(abc.ABC):
 
     def _notify(self, *args, **kwds):
         for w in self.watchers:
-            w(*args, **kwds)
+            try:
+                w(*args, **kwds)
+            except Exception:
+                logger.exception("Notification callback failed in %s", type(self).__name__)
 
     @abc.abstractmethod
     async def _poll(self):
@@ -50,11 +65,12 @@ class FreeBoxWatcher_Call(FreeBoxWatcher):
     async def _poll(self):
         try:
             calls = self.fb.get_calls()
-        except Exception as e:
-            print(f"Exception while fetching calls {e}")
+        except Exception:
+            logger.exception("Unable to fetch initial call history; call monitoring stopped")
             return None
         last_call = None if len(calls) == 0 else calls[0]
         next_call_id = 0
+        call_fetch_failed = False
         while True:
             if last_call is not None:
                 next_call_id = last_call["id"] + 1
@@ -63,8 +79,15 @@ class FreeBoxWatcher_Call(FreeBoxWatcher):
             await asyncio.sleep(self.CALLS_POLL_INTERVAL)
             try:
                 last_call = self.fb.get_call(next_call_id)
-            except Exception as e:
-                print(f"Exception while fetching new calls {e}")
+                if call_fetch_failed:
+                    logger.info("Freebox call-log polling recovered")
+                    call_fetch_failed = False
+            except Exception:
+                if not call_fetch_failed:
+                    logger.exception("Unable to fetch call %s", next_call_id)
+                    call_fetch_failed = True
+                else:
+                    logger.debug("Call-log polling is still failing for call %s", next_call_id)
 
 
 class FreeBoxWatcher_VoiceMail(FreeBoxWatcher):
@@ -76,15 +99,19 @@ class FreeBoxWatcher_VoiceMail(FreeBoxWatcher):
         while True:
             try:
                 voicemails = self.fb.get_voicemails()
-            except Exception as e:
-                print(f"Exception while fetching voicemails {e}")
+            except Exception:
+                logger.exception("Unable to fetch voicemails; voicemail monitoring stopped")
                 return None
             for vm in reversed(voicemails):
                 if vm["read"] == True:
                     continue
                 if vm["date"] > last_voicemail_date:
+                    try:
+                        path = self.fb.download_voicemail(vm["id"])
+                    except Exception:
+                        logger.exception("Unable to download voicemail %s", vm["id"])
+                        continue
                     last_voicemail_date = vm["date"]
-                    path = self.fb.download_voicemail(vm["id"])
                     vm["path"] = path
                     self._notify(vm)
             await asyncio.sleep(self.VOICEMAILS_POLL_INTERVAL)
