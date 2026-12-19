@@ -91,7 +91,7 @@ class FreeBoxWatcher_Call(FreeBoxWatcher):
 
 
 class FreeBoxWatcher_VoiceMail(FreeBoxWatcher):
-    VOICEMAILS_POLL_INTERVAL = 30
+    VOICEMAILS_POLL_INTERVAL = 350
 
     async def _poll(self):
         voicemails = []

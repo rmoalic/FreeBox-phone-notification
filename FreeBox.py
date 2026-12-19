@@ -254,7 +254,11 @@ class FreeBox:
         if resp.status_code != 200:
             raise requests.HTTPError(f"Freebox voicemail request failed with HTTP {resp.status_code}")
         resp_data = resp.json()
-        return resp_data["result"]
+        if not resp_data.get("success", False):
+            code = resp_data.get("error_code", "unknown")
+            message = resp_data.get("msg", "")
+            raise RuntimeError(f"Freebox voicemail API error {code}: {message}")
+        return resp_data.get("result", [])
 
     def download_voicemail(self, id: str) -> str:
         endpoint = f"{API_ENDPOINT}/v11/call/voicemail/{id}/audio_file"
